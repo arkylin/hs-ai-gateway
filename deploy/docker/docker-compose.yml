@@ -1,0 +1,35 @@
+# One container: the controller plus the two model workers it spawns.
+#
+#   export HS_MODELS_HOST=/srv/models     # keep the weights outside the image
+#   docker compose up -d
+#   open http://localhost:8000/models     # download a model, pick the resident one
+#
+# The weights live in HS_MODELS_HOST, so recreating the container does not throw
+# away a download.
+name: hs-ai-gateway
+
+services:
+  gateway:
+    build: .
+    image: hs-ai-gateway:latest
+    environment:
+      HS_MODE: proxy
+      HS_SUPERVISOR: "1"
+      HS_MODELS_DIR: /models
+      HS_API_KEY: ${HS_API_KEY:-}
+      HS_DEVICE: ${HS_DEVICE:-auto}
+      HS_PORT: "8000"
+      # mirror for Hugging Face downloads, handy outside the US/EU
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+    volumes:
+      - ${HS_MODELS_HOST:-./models}:/models
+    ports:
+      - "${HS_PORT:-8000}:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped

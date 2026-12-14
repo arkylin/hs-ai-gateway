@@ -1,0 +1,11 @@
+# Everything the API and the monitor need. No torch: proxy and monitor
+# modes run on a laptop, and the GPU stack lives in requirements-gpu.txt.
+fastapi>=0.110
+uvicorn>=0.30
+pydantic>=2.6
+psutil>=5.9
+numpy>=1.26
+pillow>=10.0
+requests>=2.31
+# model downloads from the /models page (also used for the first-run fetch)
+huggingface_hub>=0.24

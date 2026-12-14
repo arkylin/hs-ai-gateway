@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the API stack (no torch)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest httpx
+      - name: Compile everything
+        run: python -m compileall -q hsgateway scripts tests deploy/install.py start.py
+      - name: Unit tests
+        run: python -m pytest tests -q
+      - name: Pages and admin API answer in monitor mode
+        run: |
+          HS_MODE=monitor HS_SUPERVISOR=0 HS_MONITOR=0 python -m hsgateway serve --port 8123 &
+          sleep 8
+          curl -fsS http://127.0.0.1:8123/healthz
+          for path in /monitor /models /models/models.js /monitor/app.css; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8123$path")
+            echo "$path -> $code"
+            [ "$code" = "200" ] || exit 1
+          done
+          curl -fsS http://127.0.0.1:8123/api/admin/state | head -c 200
+          echo
+      - name: CLI works
+        run: |
+          python -m hsgateway info --no-config | head -5
+          python -m hsgateway init --models-dir ./models --port 8123

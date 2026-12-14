@@ -1,0 +1,8 @@
+# Model runtime. Install the wheel that matches your driver; the default
+# index lists the current CUDA build. CPU-only boxes just work too.
+torch>=2.4
+transformers>=4.44
+sentence-transformers>=3.0
+huggingface_hub>=0.24
+# optional: video input for /v1/embeddings
+# torchcodec>=0.2

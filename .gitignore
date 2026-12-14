@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+models/
+*.log
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+pytest-of-*/
+docs/out/
+# half-written config left behind by an interrupted atomic replace
+.config-*.json
