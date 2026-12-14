@@ -35,6 +35,12 @@ def client(tmp_path, monkeypatch):
         yield test_client
 
 
+def test_monitor_endpoint_keeps_history(client):
+    body = client.get("/api/monitor").json()
+    assert body["history_cap"] == 180
+    assert body["history"] and "latest" not in body
+
+
 def test_health_and_root(client):
     health = client.get("/healthz").json()
     assert health["status"] == "ok"

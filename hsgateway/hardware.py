@@ -17,6 +17,10 @@ SMI_GPU = ("index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,
            "power.draw,power.limit,fan.speed,clocks.sm")
 SMI_APPS = "pid,process_name,used_memory"
 
+# --query-compute-apps costs about as much as --query-gpu, and which process
+# holds VRAM does not change from one one-second sample to the next.
+APPS_EVERY = 5
+
 
 def _to_float(value: str) -> float | None:
     text = value.strip()
@@ -44,6 +48,7 @@ class Hardware:
         self._last_disk: tuple[float, float, float] | None = None
         self._error: str | None = None
         self._sampled_at: float = 0.0
+        self._turns: int = 0
 
     # --- lifecycle ---------------------------------------------------------
     def start(self) -> None:
@@ -129,7 +134,15 @@ class Hardware:
 
     def sample(self) -> None:
         gpus, error = self._read_gpus()
-        apps = self._read_apps() if gpus else []
+        apps: list[dict] = []
+        if gpus:
+            self._turns += 1
+            if self._turns == 1 or self._turns % APPS_EVERY == 0:
+                apps = self._read_apps()
+            else:
+                apps = self._apps        # still the same PIDs holding the same VRAM
+        else:
+            self._turns = 0
         cpu_percent = None
         memory: dict = {}
         disk = {"read_mib_s": 0.0, "write_mib_s": 0.0}

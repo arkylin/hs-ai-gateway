@@ -5,6 +5,11 @@
 frame per `HS_MONITOR_INTERVAL`, default 1 s). If EventSource is unavailable the
 page falls back to polling.
 
+The first request returns the full snapshot including `history`; every stream
+frame after that carries **one point** (`latest`) plus `history_cap`, and the
+page appends it to its own ring. Resending the ring each second cost 34 KB of a
+54 KB frame for no new information.
+
 ![monitor dashboard](monitor.png)
 
 ## What is measured, and where it comes from
@@ -57,19 +62,28 @@ on a private network and not on the public internet. The key is stored in
  "totals": {"requests": 845, "items": 2600, "tokens": 918233, "errors": 0, "since": 1765000000.0},
  "recent": [{"at": 1765000000.0, "endpoint": "/v1/embeddings", "model": "embeddinggemma-2",
              "items": 2, "tokens": 16, "ms": 31.4, "status": 200}],
+ "history_cap": 180,
  "history": [{"t": 1765000000.0, "gpu_util": 0, "vram_used_mib": 3730, "gpu_temp": 33,
               "power_w": 8.1, "cpu": 4.1, "ram_percent": 40.5,
               "emb_per_s": 12.5, "rerank_per_s": 0.0, "req_per_s": 0.4}]}
 ```
 
 `history` holds `HS_HISTORY_SIZE` samples (default 180), so a reload keeps the
-last three minutes of context.
+last three minutes of context. It rides only on `GET /api/monitor`; a stream
+frame has `"latest"` (one sample) and `"history_cap"` in its place.
 
 ## Operational notes
 
 * Rates use a 10 s sliding window; latency percentiles use the last 200 calls.
-* `nvidia-smi` is called once per interval. That is ~30 ms of CPU and it is why
-  the dashboard needs no driver bindings or `pynvml`.
+* `nvidia-smi --query-gpu` runs once per interval (~29 ms) and
+  `--query-compute-apps` once every fifth sample (~25 ms when it runs), because
+  which PID holds VRAM does not change between two one-second samples. That is
+  why the dashboard needs no driver bindings or `pynvml`.
+* Measured on a GTX 1080 box: sampling costs ~29 ms of CPU per second (2.9 % of
+  one core), each open page ~20 KB/s. No CUDA context is created, so the monitor
+  takes **no GPU compute** and no VRAM. `HS_MONITOR_INTERVAL=2` halves the
+  sampling cost and the set of chart points; the default stays at 1 s because
+  the panel is meant to be live.
 * The snapshot is assembled per request, so a page opened right after traffic
   sees that traffic; there is no cached frame to go stale.
 * `HS_MONITOR=0` disables the sampler and the endpoints on a worker you never

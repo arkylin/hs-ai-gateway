@@ -139,7 +139,7 @@ class Monitor:
         except (TypeError, ValueError):
             return 0.0
 
-    def refresh(self) -> dict:
+    def refresh(self, include_history: bool = True) -> dict:
         hardware = self.hardware.snapshot()
         local_stats = self.stats.snapshot()
         backends = self._backends()
@@ -223,8 +223,15 @@ class Monitor:
             "latency": latency,
             "totals": totals,
             "recent": recent,
-            "history": list(self.history),
+            "history_cap": self.s.history_size,
         }
+        if include_history:
+            snapshot["history"] = list(self.history)
+        else:
+            # The stream sends one frame per interval. Resending the whole ring
+            # each second was 34 KB of a 48 KB frame; send the new point and let
+            # the page keep its own ring.
+            snapshot["latest"] = sample
         return snapshot
 
     def _endpoints(self) -> list[str]:
@@ -237,11 +244,15 @@ class Monitor:
             paths.insert(1, "/v1/rerank")
         return paths
 
-    def snapshot(self) -> dict:
+    def snapshot(self, include_history: bool = True) -> dict:
         """Always read live.
 
         The background loop only keeps the history ring; assembling the payload
         is cheap (a dict plus what the sampler already holds), and caching it
         meant a reader could see counters from before its own requests.
+
+        include_history=False is what the SSE stream asks for: the frame then
+        carries `latest` (the sample just appended) and `history_cap` instead
+        of the ring.
         """
-        return self.refresh()
+        return self.refresh(include_history=include_history)

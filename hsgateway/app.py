@@ -376,7 +376,9 @@ def create_app(settings: Settings) -> tuple[FastAPI, Runtime_]:
             while True:
                 if await request.is_disconnected():
                     break
-                payload = rt.monitor.snapshot()
+                # one point per frame, not the whole HS_HISTORY_SIZE ring: the
+                # page keeps its own history and appends what arrives
+                payload = rt.monitor.snapshot(include_history=False)
                 yield "data: " + json.dumps(payload, default=str) + "\n\n"
                 await asyncio.sleep(max(0.25, settings.monitor_interval))
         return StreamingResponse(events(), media_type="text/event-stream",

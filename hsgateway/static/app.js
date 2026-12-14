@@ -7,6 +7,8 @@
   var source = null;
   var last = null;
   var timer = null;
+  var ring = [];        // history points, kept here: the stream sends one per frame
+  var ringCap = 180;
 
   function q(id) { return document.getElementById(id); }
 
@@ -177,14 +179,33 @@
     line(seriesB, 'rgb(242, 176, 105)', 'rgba(242, 176, 105, 0.10)');
   }
 
+  /* ---------- history ---------- */
+
+  // A full snapshot carries "history"; a stream frame carries only "latest".
+  // Appending here (instead of re-rendering 180 points every second) is what
+  // keeps the frame at ~14 KB instead of ~48 KB.
+  function addSample(snap) {
+    if (snap.history_cap) { ringCap = snap.history_cap; }
+    if (snap.history) {
+      ring = snap.history.slice(-ringCap);
+      return;
+    }
+    var point = snap.latest;
+    if (!point) { return; }
+    if (ring.length && ring[ring.length - 1].t === point.t) { return; }  // resize re-render
+    ring.push(point);
+    while (ring.length > ringCap) { ring.shift(); }
+  }
+
   /* ---------- render ---------- */
 
   function render(snap) {
     last = snap;
+    addSample(snap);
     var hw = snap.hardware || {};
     var gpus = hw.gpus || [];
     var gpu = gpus[0] || {};
-    var history = snap.history || [];
+    var history = ring;
     var service = snap.service || {};
 
     text('brand-sub', (service.hostname || '') + ' · ' + (service.mode || '') + ' · pid ' + (service.pid || '—'));
