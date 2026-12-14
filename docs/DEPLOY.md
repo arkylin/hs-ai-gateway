@@ -57,6 +57,47 @@ What it does, in order:
 
 `--pip-arg=-i --pip-arg=<mirror>` passes a mirror through to pip.
 
+### The unit it writes, and why
+
+```ini
+[Service]
+Type=simple
+User=i
+WorkingDirectory=/opt/hs-ai-gateway
+EnvironmentFile=/opt/hs-ai-gateway/env
+Environment=LD_LIBRARY_PATH=/opt/hs-venv/lib
+Environment=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+ExecStart=/opt/hs-venv/bin/python -m hsgateway serve --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=5
+KillMode=mixed          # controller gets SIGTERM, and stops its own workers
+TimeoutStopSec=40       # embed takes ~25 s to load, rerank ~12 s
+```
+
+`KillMode=mixed` and a generous `TimeoutStopSec` matter: with the systemd default
+the whole cgroup is signalled at once, the controller never gets to run its
+bounded parallel shutdown, and `stop` looks like it hangs for 90 s. With this
+unit `systemctl restart` takes about as long as a cold start (25–30 s here).
+
+`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` keeps VRAM from fragmenting
+across model swaps — without it, swapping the embedding model twice in a row can
+fail with a CUDA OOM even though the total is fine.
+
+## Upgrading an installed copy
+
+```bash
+git pull                      # or unpack the new version over the directory
+systemctl restart hs-ai-gateway
+```
+
+The unit never changes during an upgrade, and `HS_MODELS_DIR` is outside the code
+directory, so the weights and the saved config survive. If the new version needs
+a dependency the old one did not, install it into the same venv first:
+
+```bash
+/opt/hs-ai-gateway/.venv/bin/pip install -e /opt/hs-ai-gateway -r requirements.txt
+```
+
 ## 4. Docker
 
 ```bash

@@ -105,27 +105,69 @@ def install(args) -> tuple[Path, str]:
     return python, str(target)
 
 
+def cuda_library_path(python: Path) -> str:
+    """The extra .so directories this interpreter's torch/nvidia wheels need.
+
+    Asked of the interpreter itself rather than guessed from the layout, because
+    the answer depends on the Python version and on which CUDA wheels are
+    installed.
+    """
+    probe = (
+        "import glob, os, sysconfig;"
+        "sp = sysconfig.get_paths()['purelib'];"
+        "c = [os.path.join(sp, 'torch', 'lib')] + glob.glob(os.path.join(sp, 'nvidia', '*', 'lib'));"
+        "print(':'.join(p for p in c if os.path.isdir(p)))"
+    )
+    try:
+        out = subprocess.run([str(python), "-c", probe], capture_output=True, text=True,
+                             timeout=60).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out if out and "\n" not in out else ""
+
+
 def write_service(args, python: Path, target: str) -> None:
     system = platform.system()
     port = args.port or 8000
     if system == "Linux":
         unit = Path("/etc/systemd/system/hs-ai-gateway.service")
-        body = f"""[Unit]
-Description=HS AI Gateway (embedding + rerank, controller)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User={os.environ.get("SUDO_USER") or os.environ.get("USER") or "root"}
-WorkingDirectory={target}
-ExecStart={python} -m hsgateway serve --host 0.0.0.0 --port {port}
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-"""
+        run_as = os.environ.get("SUDO_USER") or os.environ.get("USER") or "root"
+        # An env file beside the install is picked up when present, so an
+        # operator can pin a key or a port outside the unit (and keep it across
+        # a unit rewrite).
+        env_file = Path(target) / "env"
+        lines = [
+            "[Unit]",
+            "Description=HS AI Gateway (embedding + rerank, controller)",
+            "After=network-online.target",
+            "Wants=network-online.target",
+            "",
+            "[Service]",
+            "Type=simple",
+            f"User={run_as}",
+            f"WorkingDirectory={target}",
+        ]
+        if env_file.is_file():
+            lines.append(f"EnvironmentFile={env_file}")
+        libs = cuda_library_path(python)
+        if libs:
+            # some CUDA wheels keep their .so files out of the default loader path
+            lines.append(f"Environment=LD_LIBRARY_PATH={libs}")
+        lines += [
+            "Environment=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True",
+            f"ExecStart={python} -m hsgateway serve --host 0.0.0.0 --port {port}",
+            "Restart=on-failure",
+            "RestartSec=5",
+            # the controller stops its workers itself; give it time to finish
+            # before systemd escalates to SIGKILL, which would orphan them
+            "KillMode=mixed",
+            "TimeoutStopSec=40",
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            "",
+        ]
+        body = "\n".join(lines)
         try:
             unit.write_text(body, encoding="utf-8")
         except PermissionError:
