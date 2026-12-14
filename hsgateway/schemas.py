@@ -48,3 +48,25 @@ class ConfigRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     values: dict[str, Any]
+
+
+class AccessRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    allow_ips: list[str] = []
+
+
+class KeyCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str = ""
+    allowed_ips: list[str] = []
+    key: str | None = None      # caller may supply one instead of generating
+
+
+class KeyPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str | None = None
+    enabled: bool | None = None
+    allowed_ips: list[str] | None = None

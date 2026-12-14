@@ -451,14 +451,19 @@
   }
 
   function tick() {
-    return api('GET', '/api/admin/state')
-      .then(function (state) {
-        q('auth').classList.add('hidden');
-        render(state);
+    return Promise.all([
+      api('GET', '/api/admin/state'),
+      api('GET', '/api/admin/access').catch(function (err) {
+        if (err.message === 'unauthorized') { throw err; }
+        return null;   // an older process may not expose it; the page still works
       })
-      .catch(function (err) {
-        if (err.message !== 'unauthorized') { flash('无法读取状态：' + err.message); }
-      });
+    ]).then(function (results) {
+      q('auth').classList.add('hidden');
+      render(results[0]);
+      if (results[1]) { renderAccess(results[1]); }
+    }).catch(function (err) {
+      if (err.message !== 'unauthorized') { flash('无法读取状态：' + err.message); }
+    });
   }
 
   function loop() {
@@ -467,6 +472,121 @@
     timer = setTimeout(function () {
       tick().finally(loop);
     }, wait);
+  }
+
+  /* ---------- access control ---------- */
+
+  var ips = [];
+  var ipsFromEnv = false;
+  var ipsLoaded = false;
+
+  function stamp(seconds) {
+    if (!seconds || !isFinite(seconds)) { return '—'; }
+    var when = new Date(seconds * 1000);
+    return when.toLocaleDateString() + ' ' + when.toLocaleTimeString().slice(0, 5);
+  }
+
+  function showIpError(message) {
+    var el = q('ip-error');
+    el.textContent = message;
+    el.classList.remove('hidden');
+  }
+
+  function showKeyError(message) {
+    var el = q('key-error');
+    el.textContent = message;
+    el.classList.remove('hidden');
+  }
+
+  function renderIps() {
+    var host = q('ip-list');
+    host.textContent = '';
+    if (!ips.length) {
+      var none = document.createElement('span');
+      none.className = 'muted-sm';
+      none.textContent = '未限制 — 任何来源都能访问';
+      host.appendChild(none);
+      return;
+    }
+    ips.forEach(function (value, index) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ip-chip';
+      b.textContent = value + ' ×';
+      b.title = ipsFromEnv ? '由 HS_ALLOW_IPS 固定，改这里无效' : '点击移除';
+      b.disabled = ipsFromEnv;
+      b.addEventListener('click', function () {
+        ips.splice(index, 1);
+        renderIps();
+      });
+      host.appendChild(b);
+    });
+  }
+
+  function renderKeys(data) {
+    var body = q('tbl-keys').querySelector('tbody');
+    body.textContent = '';
+    var list = data.keys || [];
+    if (!list.length) {
+      var row = document.createElement('tr');
+      var td = document.createElement('td');
+      td.colSpan = 6;
+      td.className = 'muted-sm';
+      td.textContent = '还没有 key：任何能连到这个端口的人都能调用接口。加一个就会开始要求鉴权。';
+      row.appendChild(td);
+      body.appendChild(row);
+      return;
+    }
+    list.forEach(function (item) {
+      var row = document.createElement('tr');
+      cell(row, item.name || '—');
+
+      var keyCell = cell(row, '');
+      var code = document.createElement('code');
+      code.textContent = item.masked || '—';
+      keyCell.appendChild(code);
+
+      cell(row, (item.allowed_ips || []).length ? item.allowed_ips.join(', ') : '不限');
+      cell(row, pill(item.enabled ? 'ok' : '', item.enabled ? '启用' : '停用'));
+      cell(row, stamp(item.created_at));
+
+      var ops = cell(row, '');
+      ops.appendChild(button(item.enabled ? '停用' : '启用', 'ghost', function () {
+        q('key-error').classList.add('hidden');
+        api('PATCH', '/api/admin/keys/' + encodeURIComponent(item.id),
+            { enabled: !item.enabled })
+          .then(function () { return tick(); })
+          .catch(function (err) { showKeyError(err.message); });
+      }));
+      ops.appendChild(button('删除', 'ghost', function () {
+        if (!window.confirm('删除 key「' + (item.name || item.id) +
+                            '」？用它调用接口的客户端会立刻 401。')) { return; }
+        q('key-error').classList.add('hidden');
+        api('DELETE', '/api/admin/keys/' + encodeURIComponent(item.id))
+          .then(function () { return tick(); })
+          .catch(function (err) { showKeyError(err.message); });
+      }));
+      body.appendChild(row);
+    });
+  }
+
+  function renderAccess(data) {
+    var enabled = (data.keys || []).filter(function (item) { return item.enabled; });
+    ipsFromEnv = !!data.allow_ips_from_env;
+    if (!ipsLoaded) {
+      ips = (data.allow_ips || []).slice();
+      ipsLoaded = true;
+      renderIps();
+    }
+    var note = enabled.length + ' 个 key 启用 · ' + (data.allow_ips_from_env
+      ? '来源 IP 由 HS_ALLOW_IPS 固定'
+      : (ips.length ? ips.length + ' 条来源限制' : '来源不限'));
+    text('access-note', note);
+
+    ['ip-input', 'ip-add', 'ip-save'].forEach(function (id) {
+      q(id).disabled = ipsFromEnv;
+    });
+    renderKeys(data);
   }
 
   /* ---------- events ---------- */
@@ -491,6 +611,86 @@
   });
 
   q('refresh').addEventListener('click', function () { tick(); });
+
+  /* --- access control --- */
+
+  q('ip-add').addEventListener('click', function () {
+    var input = q('ip-input');
+    var value = input.value.trim();
+    if (!value) { return; }
+    q('ip-error').classList.add('hidden');
+    if (ips.indexOf(value) === -1) { ips.push(value); }
+    input.value = '';
+    renderIps();
+  });
+
+  q('ip-input').addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      q('ip-add').click();
+    }
+  });
+
+  q('ip-save').addEventListener('click', function () {
+    q('ip-error').classList.add('hidden');
+    q('ip-save').disabled = true;
+    api('PUT', '/api/admin/access', { allow_ips: ips })
+      .then(function (data) {
+        ips = (data.allow_ips || []).slice();
+        renderIps();
+        return tick();
+      })
+      .catch(function (err) { showIpError(err.message); })
+      .finally(function () { q('ip-save').disabled = ipsFromEnv; });
+  });
+
+  q('key-create').addEventListener('click', function () {
+    var raw = q('key-ips').value.trim();
+    var allowed = raw ? raw.split(/[,\s]+/).filter(Boolean) : [];
+    q('key-error').classList.add('hidden');
+    q('key-create').disabled = true;
+    api('POST', '/api/admin/keys', { name: q('key-name').value.trim(), allowed_ips: allowed })
+      .then(function (created) {
+        q('key-name').value = '';
+        q('key-ips').value = '';
+        text('key-once-name', created.name || created.id);
+        q('key-once-value').textContent = created.key;
+        q('key-once').classList.remove('hidden');
+        return tick();
+      })
+      .catch(function (err) { showKeyError(err.message); })
+      .finally(function () { q('key-create').disabled = false; });
+  });
+
+  function copyOnce() {
+    var value = q('key-once-value').textContent || '';
+    if (!value) { return; }
+    var done = function () { flash('key 已复制到剪贴板'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(done, function () { legacyCopy(value); done(); });
+    } else {
+      legacyCopy(value);
+      done();
+    }
+  }
+
+  function legacyCopy(value) {
+    var area = document.createElement('textarea');
+    area.value = value;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    try { document.execCommand('copy'); } catch (err) { /* nothing else to try */ }
+    document.body.removeChild(area);
+  }
+
+  q('key-once-copy').addEventListener('click', copyOnce);
+
+  q('key-once-hide').addEventListener('click', function () {
+    q('key-once-value').textContent = '';
+    q('key-once').classList.add('hidden');
+  });
 
   q('auth-form').addEventListener('submit', function (event) {
     event.preventDefault();

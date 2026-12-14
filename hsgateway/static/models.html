@@ -37,6 +37,16 @@
   .kv b { color: var(--text); font-weight: 500; }
   .stackcol { display: flex; flex-direction: column; gap: 14px; }
   td .progress + span { margin-left: 8px; }
+  .subhead {
+    font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--dim); margin: 18px 0 8px; font-weight: 600;
+  }
+  .subhead:first-of-type { margin-top: 4px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: #b8c6d6; }
+  .ip-chip.off { opacity: .55; }
+  #key-once { border: 1px solid #2bb99a55; border-radius: 10px; padding: 12px 14px; background: #0c1512; }
+  #key-once code { color: var(--embed); word-break: break-all; font-size: 12.5px; }
+  .tbl td .pill + button, .tbl td button + button { margin-left: 6px; }
 </style>
 </head>
 <body>
@@ -106,6 +116,48 @@
         <tbody></tbody>
       </table>
     </div>
+  </section>
+
+  <section class="card" id="access-section">
+    <header class="card-head"><h2>访问控制</h2><em id="access-note">—</em></header>
+
+    <h3 class="subhead">允许的来源 IP</h3>
+    <p class="muted-sm" style="margin:0 0 8px">
+      留空＝任何地址都能访问。支持单个 IP、CIDR（如 <code>192.168.22.0/24</code>）和 <code>*</code>。
+      本机回环 <code>127.0.0.1</code> 永远放行，避免把自己锁在外面；万一锁错了，
+      在服务器上执行 <code>curl -H "Authorization: Bearer &lt;key&gt;" -X PUT -d '{"allow_ips":[]}'
+      http://127.0.0.1:8000/api/admin/access</code> 即可恢复。
+    </p>
+    <div class="dl-form">
+      <input id="ip-input" placeholder="192.168.22.0/24 或 10.0.0.5" spellcheck="false" autocomplete="off">
+      <button type="button" class="ghost" id="ip-add">加入列表</button>
+      <button type="button" class="primary" id="ip-save">保存</button>
+    </div>
+    <div class="catalog" id="ip-list"></div>
+    <p class="error hidden" id="ip-error" style="margin:10px 0 0"></p>
+
+    <h3 class="subhead">API Key</h3>
+    <p class="muted-sm" style="margin:0 0 10px">
+      key 的明文只在创建时显示一次，之后只保留前后四位。停用或删除立即生效，不用重启。
+    </p>
+    <div class="tablewrap">
+      <table class="tbl" id="tbl-keys">
+        <thead><tr><th>名称</th><th>Key</th><th>限制 IP</th><th>状态</th><th>创建于</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="dl-form" style="margin-top:12px">
+      <input id="key-name" placeholder="名字，如 爬虫 / 检索服务" spellcheck="false" autocomplete="off">
+      <input id="key-ips" placeholder="可选：只允许这些 IP，逗号分隔" spellcheck="false" autocomplete="off">
+      <button type="button" class="primary" id="key-create">创建 key</button>
+    </div>
+    <div class="hidden" id="key-once" style="margin-top:10px">
+      <p class="muted-sm" style="margin:0 0 6px">这是 <b id="key-once-name"></b> 的 key，<b>只显示这一次</b>：</p>
+      <div class="kv"><code id="key-once-value"></code></div>
+      <button type="button" class="ghost" id="key-once-copy" style="margin-top:10px">复制</button>
+      <button type="button" class="ghost" id="key-once-hide" style="margin-top:10px">我已保存，藏起来</button>
+    </div>
+    <p class="error hidden" id="key-error" style="margin:10px 0 0"></p>
   </section>
 
   <footer class="page-foot">

@@ -124,6 +124,32 @@ Both models load into one process and share one lock. The pages still work, but
 there are no workers to restart. Use the CLI (`python -m hsgateway download`)
 instead.
 
+## Keys and who may connect
+
+Two things live in `~/.hs-ai-gateway/keys.json` (next to `config.json`;
+`HS_KEYS` overrides the path):
+
+```json
+{"access": {"allow_ips": ["192.168.22.0/24"]},
+ "keys": [{"id": "primary", "name": "默认", "key": "sk-...",
+           "enabled": true, "allowed_ips": [], "created_at": 1765000000.0}]}
+```
+
+* The first start seeds it from `HS_API_KEY`, so nothing breaks on upgrade.
+* Create/disable/delete from `/models` → **访问控制**, or over the API. Changes
+  apply on the next request; no restart, no unit edit.
+* `allow_ips` limits the whole service, `allowed_ips` on a key limits that key.
+  Both take a single address, a CIDR block or `*`.
+* The last enabled key cannot be deleted, and the last one cannot be disabled:
+  a service with no key would be wide open.
+* **Loopback is always allowed** — that is the way back when an allow-list
+  excludes you. From the machine: `curl -X PUT http://127.0.0.1:8000/api/admin/access`
+  with `{"allow_ips": []}`.
+
+Behind nginx/Caddy, set `HS_TRUST_PROXY=1` so the client address comes from
+`X-Forwarded-For`; without a proxy leave it off, or a caller could claim any
+address in that header and walk around the allow-list.
+
 ## Models
 
 Any SentenceTransformer works for embeddings and any CrossEncoder for rerank;

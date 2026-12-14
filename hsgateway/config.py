@@ -102,6 +102,9 @@ class Settings:
     port: int = 8000
     api_key: str = ""
     backend_key: str = ""
+    # behind nginx/Caddy the client address arrives in X-Forwarded-For; only
+    # trust it when the operator says the proxy is there
+    trust_proxy: bool = False
     workers: int = 1
     log_level: str = "info"
 
@@ -193,6 +196,7 @@ def load_settings(mode: str | None = None, config: bool = True) -> Settings:
     s.api_key = _str("HS_API_KEY", "")
     # a proxy in front of workers that already have their own key needs to know it
     s.backend_key = _str("HS_BACKEND_KEY", s.api_key)
+    s.trust_proxy = _bool("HS_TRUST_PROXY", False)
     s.workers = max(1, _int("HS_WORKERS", 1))
     s.log_level = _str("HS_LOG_LEVEL", "info")
 

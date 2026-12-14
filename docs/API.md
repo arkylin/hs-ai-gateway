@@ -107,6 +107,11 @@ message saying so. Same auth as the rest of the API.
 | POST | `/api/admin/rescan` | re-read the models directory, drop empty leftovers |
 | GET | `/api/admin/config` | the saved file and the effective settings |
 | PUT | `/api/admin/config` | `{"values": {"HS_PORT": 8000}}`; returns `restart_required` |
+| GET | `/api/admin/access` | keys (masked), the allow-list, whether a key is required |
+| PUT | `/api/admin/access` | `{"allow_ips": ["10.0.0.0/8"]}`; empty list = every address |
+| POST | `/api/admin/keys` | `{"name": "crawler", "allowed_ips": []}` → the key, shown once |
+| PATCH | `/api/admin/keys/{id}` | `{"enabled": false}`, `{"name": ...}`, `{"allowed_ips": [...]}` |
+| DELETE | `/api/admin/keys/{id}` | revoke a key; the last enabled one cannot be deleted |
 
 `/api/admin/state` in short:
 
@@ -125,6 +130,44 @@ message saying so. Same auth as the rest of the API.
 
 Worker states: `stopped`, `starting`, `downloading` (first run is fetching the
 weights), `ready`, `failed`.
+
+## Access control
+
+Keys live in `~/.hs-ai-gateway/keys.json` (next to the config; `HS_KEYS`
+overrides the path). The file is seeded from `HS_API_KEY` on the first start, so
+upgrading an existing deployment does not lock its clients out. After that the
+file is the source of truth: creating, disabling and deleting a key take effect
+on the next request, with no restart.
+
+Two layers of address filtering:
+
+* `access.allow_ips` — the whole service (empty = any address);
+* `allowed_ips` on a key — narrows that one key further.
+
+Each accepts a single address (`192.168.22.23`), a CIDR block
+(`192.168.22.0/24`) or `*`. **Loopback is always accepted** so that locking
+yourself out is recoverable from the machine: every other address is refused
+even with a valid key.
+
+Failures are distinguishable:
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 401 | `invalid_api_key` | no key, or one that is not enabled / does not exist |
+| 403 | `ip_forbidden` | correct key, wrong address (the message names the caller) |
+
+The pages (`/models`, `/monitor`) and their assets are always served so the
+browser can show the key prompt and an "address not allowed" notice; only data
+is guarded. The secret is returned once at creation and only its first and last
+four characters are ever listed again.
+
+Locked out, with nothing allowed from the outside? On the machine itself:
+
+```bash
+curl -s -X PUT http://127.0.0.1:8000/api/admin/access \
+  -H "Authorization: Bearer <any working key>" -H 'Content-Type: application/json' \
+  -d '{"allow_ips": []}'
+```
 
 ## Aliases
 

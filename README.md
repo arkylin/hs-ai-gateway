@@ -74,6 +74,10 @@ remembered in the config file and becomes the default from then on.
 * **Downloads that respect the disk.** Only the files sentence-transformers
   reads are fetched: no ONNX, no TensorFlow, no Flax, no duplicate
   `pytorch_model.bin` next to safetensors. A 90 MB model pulls 90 MB, not 890.
+* **Keys and addresses you can change from the page.** Add or revoke an API
+  key, disable it, or tie it to a subnet — from `/models`, taking effect on the
+  next request. A service-wide allow-list sits in front, and loopback always
+  passes so a wrong rule is recoverable on the machine itself.
 * **A dashboard that shows the truth.** Hardware comes from `nvidia-smi` and
   `psutil`, throughput and latency come from the workers themselves. When a
   sensor is missing the number stays `—`; nothing is invented.
@@ -99,6 +103,9 @@ path); a real environment variable always wins over that file. See
 | `HS_SUPERVISOR` | `1` | spawn workers; `0` = load the models in this process |
 | `HS_BASE_PORT` | `18101` | first worker port; the second is the next free one |
 | `HS_BACKEND_KEY` | `HS_API_KEY` | key the controller presents to its workers |
+| `HS_ALLOW_IPS` | empty | client addresses allowed to reach the API: single IP, CIDR or `*`; loopback always passes |
+| `HS_KEYS` | `keys.json` next to the config | where the API keys live |
+| `HS_TRUST_PROXY` | `0` | take the client address from `X-Forwarded-For` (only behind a proxy) |
 | `HS_MONITOR` / `HS_MONITOR_PUBLIC` | `1` / `0` | dashboard on, and whether its data endpoints need the key |
 | `HF_ENDPOINT` | `https://huggingface.co` | set `https://hf-mirror.com` where that is faster |
 

@@ -32,8 +32,8 @@ from .hardware import Hardware
 from .inputs import InputParser
 from .monitor import Monitor
 from .proxy import backend_info, error, forward
-from .schemas import (ActivateRequest, ConfigRequest, DownloadRequest, EmbeddingRequest,
-                      RerankRequest)
+from .schemas import (AccessRequest, ActivateRequest, ConfigRequest, DownloadRequest,
+                      EmbeddingRequest, KeyCreateRequest, KeyPatchRequest, RerankRequest)
 from .stats import Stats
 
 STATIC = Path(__file__).parent / "static"
@@ -67,6 +67,12 @@ class Runtime_:
         self.downloader = None
         self.parser = InputParser(settings)
         self.started_at = time.time()
+        # keys and address rules live in one JSON file; the first start seeds it
+        # from HS_API_KEY so an upgrade never locks existing clients out
+        from .keys import KeyStore  # noqa: PLC0415
+
+        self.keys = KeyStore()
+        self.keys.bootstrap(settings.api_key)
 
         mode = settings.mode
         if mode in ("embed", "all"):
@@ -415,7 +421,7 @@ def create_app(settings: Settings) -> tuple[FastAPI, Runtime_]:
                 "hostname": socket.gethostname(),
                 "mode": settings.mode,
                 "uptime_s": round(time.time() - rt.started_at, 1),
-                "auth_required": bool(settings.api_key),
+                "auth_required": rt.keys.require_key(),
             },
             "controller": supervisor is not None,
             "workers": supervisor.snapshot()["workers"] if supervisor else [],
@@ -489,7 +495,8 @@ def create_app(settings: Settings) -> tuple[FastAPI, Runtime_]:
                 "HS_PORT": settings.port,
                 "HS_HOST": settings.host,
                 "HS_DEVICE": settings.device,
-                "HS_API_KEY": "set" if settings.api_key else "",
+                "HS_API_KEY": "set" if rt.keys.require_key() else "",
+                "HS_ALLOW_IPS": ", ".join(rt.keys.allow_ips()) or "any",
                 "HS_EMBED_MODEL": settings.embed_model,
                 "HS_EMBED_NAME": settings.embed_name,
                 "HS_RERANK_MODEL": settings.rerank_model,
@@ -509,6 +516,55 @@ def create_app(settings: Settings) -> tuple[FastAPI, Runtime_]:
         return {"path": str(config_store.config_path()), "values": saved,
                 "restart_required": bool(restart_needed)}
 
+    # -- access control: API keys and allow-lists ---------------------------
+
+    @app.get("/api/admin/access")
+    def admin_access_get() -> dict:
+        return rt.keys.state()
+
+    @app.put("/api/admin/access")
+    def admin_access_put(req: AccessRequest) -> dict:
+        if rt.keys.allow_ips_from_env():
+            raise HTTPException(409, "HS_ALLOW_IPS 由环境变量固定，网页改不了；"
+                                     "改 env 后重启，或删掉该变量再用这里管理")
+        try:
+            rules = rt.keys.set_allow_ips(req.allow_ips)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"allow_ips": rules, "allow_ips_from_env": False}
+
+    @app.post("/api/admin/keys")
+    def admin_key_create(req: KeyCreateRequest) -> dict:
+        try:
+            fresh = rt.keys.create(req.name, req.allowed_ips, req.key)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        body = fresh.public()
+        body["key"] = fresh.key      # the only time the secret is returned
+        return body
+
+    @app.patch("/api/admin/keys/{key_id}")
+    def admin_key_update(key_id: str, req: KeyPatchRequest) -> dict:
+        try:
+            return rt.keys.update(key_id, name=req.name, enabled=req.enabled,
+                                  allowed_ips=req.allowed_ips).public()
+        except KeyError as exc:
+            raise HTTPException(404, "no such key") from exc
+        except PermissionError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.delete("/api/admin/keys/{key_id}")
+    def admin_key_delete(key_id: str) -> dict:
+        try:
+            removed = rt.keys.delete(key_id)
+        except PermissionError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not removed:
+            raise HTTPException(404, "no such key")
+        return {"deleted": key_id}
+
     @app.get("/")
     def root() -> dict:
         return {
@@ -519,6 +575,23 @@ def create_app(settings: Settings) -> tuple[FastAPI, Runtime_]:
 
     app.state.runtime = rt
     return app, rt
+
+
+def _client_ip(scope: dict, trust_proxy: bool = False) -> str:
+    """The address the rules are checked against.
+
+    Behind a reverse proxy every request appears to come from 127.0.0.1, so the
+    forwarded headers are only trusted when HS_TRUST_PROXY says so - otherwise a
+    caller could claim any address it liked.
+    """
+    if trust_proxy:
+        headers = dict(scope.get("headers") or [])
+        for name in (b"x-forwarded-for", b"x-real-ip"):
+            raw = headers.get(name, b"").decode("latin-1").strip()
+            if raw:
+                return raw.split(",")[0].strip()
+    client = scope.get("client") or ("", 0)
+    return client[0] or ""
 
 
 def _key_of(scope: dict) -> str | None:
@@ -539,9 +612,10 @@ def _key_of(scope: dict) -> str | None:
 
 
 def build_asgi(settings: Settings):
-    """Wrap the app with path aliases and bearer authentication."""
+    """Wrap the app with path aliases, API keys and address rules."""
     app, rt = create_app(settings)
-    api_key = settings.api_key
+    keystore = rt.keys
+    trust_proxy = settings.trust_proxy
 
     async def handle(scope, receive, send):
         if scope["type"] != "http":
@@ -554,15 +628,20 @@ def build_asgi(settings: Settings):
             scope["raw_path"] = scope["path"].encode()
             path = scope["path"]
 
-        if api_key:
-            open_now = path in ALWAYS_OPEN or path in MONITOR_OPEN
-            if settings.monitor_public and (path.startswith("/api/monitor") or path == "/api/local"):
-                open_now = True
-            if not open_now and _key_of(scope) != api_key:
-                body = (b'{"error":{"message":"Incorrect API key provided",'
-                        b'"type":"invalid_request_error","param":null,'
-                        b'"code":"invalid_api_key"}}')
-                await send({"type": "http.response.start", "status": 401,
+        open_now = path in ALWAYS_OPEN or path in MONITOR_OPEN
+        if settings.monitor_public and (path.startswith("/api/monitor") or path == "/api/local"):
+            open_now = True
+        # The pages and their assets stay reachable so the browser can show the
+        # key prompt and an "address not allowed" notice; only data is guarded.
+        if not open_now:
+            allowed, code, detail = keystore.authenticate(_key_of(scope),
+                                                          _client_ip(scope, trust_proxy))
+            if not allowed:
+                status = 401 if code == "invalid_api_key" else 403
+                body = json.dumps({"error": {"message": detail,
+                                             "type": "invalid_request_error",
+                                             "param": None, "code": code}}).encode()
+                await send({"type": "http.response.start", "status": status,
                             "headers": [(b"content-type", b"application/json"),
                                         (b"content-length", str(len(body)).encode())]})
                 await send({"type": "http.response.body", "body": body})
