@@ -27,6 +27,16 @@ GET  /monitor         live dashboard: GPU, VRAM, CPU, RAM, throughput, requests
 
 ![monitor dashboard](docs/monitor.png)
 
+The page opens with a status strip: overall state, one pill per model (its
+supervisor state and port), request rate, p95 and totals, plus a VRAM make-up
+bar split into embed / rerank / other / free. Below it, eight metric cards each
+carry their own icon and accent colour, a sparkline with a mean / peak / low line
+and a delta against 30 s ago; then a VRAM donut, a throughput chart with an mm:ss
+axis and a hover tooltip, and the tables (models, GPU detail, recent requests).
+Dark and light themes are both defined — the toggle remembers the choice — and
+the grid is `auto-fit`, so a narrow window gets two columns instead of one long
+stack. Still one CSS file, one JS file, no CDN, no build step.
+
 ## Quick start
 
 ```bash
@@ -179,7 +189,7 @@ tests/              pytest: config, registry, stats, admin API, supervisor
 * 打开 `/models` 在网页里下模型、点一下设为常驻；默认就是线上在用的 `embeddinggemma-2` + `hs-rerank-1`（本地目录名，把权重放进 `HS_MODELS_DIR` 即可，不联网）。
 * 下模型只拉 sentence-transformers 真正用到的文件（不拉 onnx / TF / 重复 .bin），90 MB 的模型就下 90 MB。
 * 控制器拉起两个 worker 子进程：各自锁、各自显存、各自崩溃域；worker 崩了自动重启，控制器被强杀时 worker 也会自己退出，不会残留占显存。
-* `/monitor` 实时看 GPU / 显存 / 温度 / 功耗 / CPU / 内存 / 磁盘，以及每个 worker 的吞吐与 p95 延迟。
+* `/monitor` 实时看 GPU / 显存 / 温度 / 功耗 / CPU / 内存 / 磁盘，以及每个 worker 的吞吐与 p95 延迟。顶部状态条给出整体状态、每个模型的状态与端口、显存构成；八张指标卡各有配色与 sparkline（均/峰/谷 + 30 秒对比），下面是显存圆环、可 hover 的吞吐图和三张表；深/浅色一键切换。
 * 老卡（Pascal）自动留在 fp32，重排走 int8，GTX 1080 8G 同时跑两个模型仍有余额。
 * 开机自启可选：`python deploy/install.py --service` 按平台写 systemd / launchd / 启动文件夹。
 
