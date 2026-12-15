@@ -12,6 +12,28 @@ page appends it to its own ring. Resending the ring each second cost 34 KB of a
 
 ![monitor dashboard](monitor.png)
 
+## What the page shows
+
+```
+status strip   overall state · per-model pills (state, port) · req/s · p95 · totals
+               VRAM make-up bar: embed / rerank / other / free
+metric cards   GPU util, VRAM, temperature, power       (sparkline + 均/峰/谷 + Δ vs 30 s ago)
+               CPU, RAM, embedding t/s, rerank docs/s  (bars or sparklines)
+donut          VRAM composition, with per-segment GB and %
+chart          throughput history, dual line, hover crosshair + tooltip, mm:ss axis
+tables         models & services · GPU detail + VRAM holders · recent requests (expand/collapse)
+```
+
+Every card carries its own accent colour and icon, the sparklines are drawn in
+that colour with a dot on the newest sample, and the numbers flash briefly when
+they change. Light and dark themes are both defined; the toggle in the header
+remembers the choice in `localStorage`, and the first paint follows
+`prefers-color-scheme`. Nothing on the page is fetched from a CDN and there is
+still no build step — one CSS file, one JS file, hand-drawn canvases.
+
+The layout is `repeat(auto-fit, minmax(232px, 1fr))`, so a narrow window shows
+two columns instead of collapsing everything into one long stack.
+
 ## What is measured, and where it comes from
 
 | Panel | Source |
@@ -63,10 +85,20 @@ on a private network and not on the public internet. The key is stored in
  "recent": [{"at": 1765000000.0, "endpoint": "/v1/embeddings", "model": "embeddinggemma-2",
              "items": 2, "tokens": 16, "ms": 31.4, "status": 200}],
  "history_cap": 180,
+ "workers": [{"role": "embed", "state": "ready", "model": "/opt/hs-models/x",
+              "name": "embeddinggemma-2", "port": 18101, "pid": 2325,
+              "uptime_s": 86400.0, "restarts": 0, "error": null}],
  "history": [{"t": 1765000000.0, "gpu_util": 0, "vram_used_mib": 3730, "gpu_temp": 33,
               "power_w": 8.1, "cpu": 4.1, "ram_percent": 40.5,
               "emb_per_s": 12.5, "rerank_per_s": 0.0, "req_per_s": 0.4}]}
 ```
+
+`workers` is present only when the process is the controller (it owns the
+workers); a proxy or monitor instance has no such key, and the page then falls
+back to the per-backend `ok` flag. `state` is the supervisor's own view —
+`starting`, `downloading`, `ready`, `failed`, `stopped` — which is how the page
+can say "启动中" instead of "离线". The worker `log` is trimmed out of these
+frames; the `/models` page is where logs live.
 
 `history` holds `HS_HISTORY_SIZE` samples (default 180), so a reload keeps the
 last three minutes of context. It rides only on `GET /api/monitor`; a stream

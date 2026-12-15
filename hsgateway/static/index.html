@@ -1,10 +1,20 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HS AI Gateway · Monitor</title>
 <link rel="stylesheet" href="/monitor/app.css">
+<script>
+  // Pick the theme before the first paint so the page never flashes.
+  (function () {
+    try {
+      var saved = localStorage.getItem('hsg_theme');
+      var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? false : true;
+      document.documentElement.setAttribute('data-theme', saved || (dark ? 'dark' : 'light'));
+    } catch (err) { /* keep the default */ }
+  }());
+</script>
 </head>
 <body>
 <header class="topbar">
@@ -19,65 +29,155 @@
     <span class="chip" id="chip-mode">mode —</span>
     <span class="chip" id="chip-version">v—</span>
     <span class="chip" id="chip-uptime">up —</span>
-    <button class="ghost" id="reconnect" title="Reconnect the stream">重连</button>
+    <button class="icon-btn" id="theme-toggle" title="切换深浅色" aria-label="切换深浅色">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M12.8 3.2l-1.1 1.1M4.3 11.7l-1.1 1.1"/></svg>
+    </button>
+    <button class="ghost" id="reconnect" title="重新连接数据流">重连</button>
   </div>
 </header>
 
 <div class="banner hidden" id="banner"></div>
 
 <main id="main">
-  <section class="grid cols-4">
-    <article class="card metric">
-      <header><span>GPU 利用率</span><em id="gpu-name">—</em></header>
-      <div class="value"><strong id="m-gpu-util">—</strong><small>%</small></div>
-      <canvas class="spark" data-key="gpu_util"></canvas>
-      <footer id="f-gpu-util">等待采样</footer>
+  <!-- hero: what is happening right now -->
+  <section class="card hero">
+    <div class="hero-top">
+      <div class="hero-state">
+        <span class="eyebrow">服务状态</span>
+        <span class="state-pill" id="hero-state">—</span>
+        <span class="hero-since" id="hero-since"></span>
+      </div>
+      <div class="hero-kpis">
+        <div><span>请求速率</span><strong id="hero-rps">—</strong></div>
+        <div><span>p95 延迟</span><strong id="hero-p95">—</strong></div>
+        <div><span>累计请求</span><strong id="hero-total">—</strong></div>
+      </div>
+    </div>
+    <div class="hero-models" id="hero-models"></div>
+    <div class="hero-vram">
+      <div class="segbar" id="hero-vram-bar"></div>
+      <div class="legend sm" id="hero-vram-legend"></div>
+    </div>
+  </section>
+
+  <!-- primary metrics -->
+  <section class="grid metrics">
+    <article class="card metric" data-accent="gpu">
+      <header>
+        <span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.6"/><path d="M6 1.2v2.4M10 1.2v2.4M6 12.4v2.4M10 12.4v2.4M1.2 6h2.4M1.2 10h2.4M12.4 6h2.4M12.4 10h2.4"/></svg></span>
+        <span class="name">GPU 利用率</span>
+        <em id="gpu-name">—</em>
+      </header>
+      <div class="value"><strong id="m-gpu-util">—</strong><small>%</small><span class="trend" id="t-gpu-util"></span></div>
+      <canvas class="spark" data-key="gpu_util" data-color="--c-gpu"></canvas>
+      <div class="cardfoot"><span id="f-gpu-util">—</span><span class="win" id="s-gpu_util"></span></div>
     </article>
-    <article class="card metric">
-      <header><span>显存</span><em id="vram-total">—</em></header>
-      <div class="value"><strong id="m-vram">—</strong><small id="m-vram-unit">GB</small></div>
+
+    <article class="card metric" data-accent="vram">
+      <header>
+        <span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 1.8 5 8 8.2 14.2 5 8 1.8Z"/><path d="M1.8 8.4 8 11.6l6.2-3.2"/><path d="M1.8 11.6 8 14.8l6.2-3.2"/></svg></span>
+        <span class="name">显存</span>
+        <em id="vram-total">—</em>
+      </header>
+      <div class="value"><strong id="m-vram">—</strong><small id="m-vram-unit">GB</small><span class="trend" id="t-vram"></span></div>
       <div class="bar"><i id="bar-vram" style="width:0%"></i></div>
-      <canvas class="spark" data-key="vram_used_mib"></canvas>
-      <footer id="f-vram">—</footer>
+      <canvas class="spark" data-key="vram_used_mib" data-color="--c-vram"></canvas>
+      <div class="cardfoot"><span id="f-vram">—</span><span class="win" id="s-vram_used_mib"></span></div>
     </article>
-    <article class="card metric">
-      <header><span>GPU 温度</span><em id="temp-note"></em></header>
-      <div class="value"><strong id="m-temp">—</strong><small>°C</small></div>
-      <canvas class="spark" data-key="gpu_temp"></canvas>
-      <footer id="f-temp">—</footer>
+
+    <article class="card metric" data-accent="temp">
+      <header>
+        <span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.4 9.3V3.4a1.4 1.4 0 1 0-2.8 0v5.9a3 3 0 1 0 2.8 0Z"/><path d="M8 6.4v3.4"/></svg></span>
+        <span class="name">GPU 温度</span>
+        <em id="temp-note">—</em>
+      </header>
+      <div class="value"><strong id="m-temp">—</strong><small>°C</small><span class="trend" id="t-gpu_temp"></span></div>
+      <canvas class="spark" data-key="gpu_temp" data-color="--c-temp"></canvas>
+      <div class="cardfoot"><span id="f-temp">—</span><span class="win" id="s-gpu_temp"></span></div>
     </article>
-    <article class="card metric">
-      <header><span>功耗</span><em id="power-limit">—</em></header>
-      <div class="value"><strong id="m-power">—</strong><small>W</small></div>
-      <canvas class="spark" data-key="power_w"></canvas>
-      <footer id="f-power">—</footer>
+
+    <article class="card metric" data-accent="power">
+      <header>
+        <span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.2 1.4 3.6 9.2h3.4l-.8 5.4 5.6-7.8H8.4l.8-5.4Z"/></svg></span>
+        <span class="name">功耗</span>
+        <em id="power-limit">—</em>
+      </header>
+      <div class="value"><strong id="m-power">—</strong><small>W</small><span class="trend" id="t-power_w"></span></div>
+      <canvas class="spark" data-key="power_w" data-color="--c-power"></canvas>
+      <div class="cardfoot"><span id="f-power">—</span><span class="win" id="s-power_w"></span></div>
     </article>
   </section>
 
-  <section class="grid cols-4">
-    <article class="card metric small">
-      <header><span>CPU 负载</span><em id="cpu-cores">—</em></header>
-      <div class="value"><strong id="m-cpu">—</strong><small>%</small></div>
+  <!-- secondary metrics -->
+  <section class="grid metrics">
+    <article class="card metric small" data-accent="cpu">
+      <header>
+        <span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.2"/><rect x="6.6" y="6.6" width="2.8" height="2.8" rx=".6"/></svg></span>
+        <span class="name">CPU 负载</span>
+        <em id="cpu-cores">—</em>
+      </header>
+      <div class="value"><strong id="m-cpu">—</strong><small>%</small><span class="trend" id="t-cpu"></span></div>
       <div class="bar"><i id="bar-cpu" style="width:0%"></i></div>
-      <footer id="f-cpu">—</footer>
+      <div class="cardfoot"><span id="f-cpu">—</span><span class="win" id="s-cpu"></span></div>
     </article>
-    <article class="card metric small">
-      <header><span>系统内存</span><em id="ram-total">—</em></header>
-      <div class="value"><strong id="m-ram">—</strong><small>GB</small></div>
+
+    <article class="card metric small" data-accent="ram">
+      <header>
+        <span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.6" y="4.6" width="12.8" height="6.8" rx="1.2"/><path d="M4.4 11.4v2M8 11.4v2M11.6 11.4v2"/></svg></span>
+        <span class="name">系统内存</span>
+        <em id="ram-total">—</em>
+      </header>
+      <div class="value"><strong id="m-ram">—</strong><small>GB</small><span class="trend" id="t-ram"></span></div>
       <div class="bar"><i id="bar-ram" style="width:0%"></i></div>
-      <footer id="f-ram">—</footer>
+      <div class="cardfoot"><span id="f-ram">—</span><span class="win" id="s-ram_percent"></span></div>
     </article>
-    <article class="card metric small">
-      <header><span>嵌入吞吐</span><em>vectors/s</em></header>
-      <div class="value accent-embed"><strong id="m-emb">—</strong><small>/s</small></div>
-      <canvas class="spark" data-key="emb_per_s"></canvas>
-      <footer id="f-emb">—</footer>
+
+    <article class="card metric small" data-accent="embed">
+      <header>
+        <span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 12a6.2 6.2 0 1 1 11.2 0"/><path d="M8 9.6 11 6.8"/></svg></span>
+        <span class="name">嵌入吞吐</span>
+        <em>vectors/s</em>
+      </header>
+      <div class="value accent-embed"><strong id="m-emb">—</strong><small>/s</small><span class="trend" id="t-emb"></span></div>
+      <canvas class="spark" data-key="emb_per_s" data-color="--c-embed"></canvas>
+      <div class="cardfoot"><span id="f-emb">—</span><span class="win" id="s-emb_per_s"></span></div>
     </article>
-    <article class="card metric small">
-      <header><span>重排吞吐</span><em>docs/s</em></header>
-      <div class="value accent-rerank"><strong id="m-rerank">—</strong><small>/s</small></div>
-      <canvas class="spark" data-key="rerank_per_s"></canvas>
-      <footer id="f-rerank">—</footer>
+
+    <article class="card metric small" data-accent="rerank">
+      <header>
+        <span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 12.4h2.2M6.6 8.6h2.8M10.4 4.8h2.6"/></svg></span>
+        <span class="name">重排吞吐</span>
+        <em>docs/s</em>
+      </header>
+      <div class="value accent-rerank"><strong id="m-rerank">—</strong><small>/s</small><span class="trend" id="t-rerank"></span></div>
+      <canvas class="spark" data-key="rerank_per_s" data-color="--c-rerank"></canvas>
+      <div class="cardfoot"><span id="f-rerank">—</span><span class="win" id="s-rerank_per_s"></span></div>
+    </article>
+  </section>
+
+  <section class="grid cols-2">
+    <article class="card">
+      <header class="card-head"><h2>显存构成</h2><em id="vram-note">—</em></header>
+      <div class="donutwrap">
+        <canvas id="chart-vram" width="180" height="180"></canvas>
+        <div class="donut-center">
+          <strong id="donut-pct">—</strong>
+          <span>已用</span>
+        </div>
+      </div>
+      <div class="legend" id="vram-legend"></div>
+    </article>
+
+    <article class="card">
+      <header class="card-head"><h2>吞吐历史</h2><em id="chart-window">—</em></header>
+      <div class="chartwrap">
+        <canvas id="chart-throughput" height="220"></canvas>
+        <div class="chart-tip hidden" id="chart-tip"></div>
+      </div>
+      <div class="legend">
+        <span><i class="swatch embed"></i>嵌入 vectors/s</span>
+        <span><i class="swatch rerank"></i>重排 docs/s</span>
+      </div>
     </article>
   </section>
 
@@ -91,17 +191,7 @@
         </table>
       </div>
     </article>
-    <article class="card">
-      <header class="card-head"><h2>吞吐历史</h2><em id="chart-window">—</em></header>
-      <canvas id="chart-throughput" height="220"></canvas>
-      <div class="legend">
-        <span><i class="swatch embed"></i>嵌入 vectors/s</span>
-        <span><i class="swatch rerank"></i>重排 docs/s</span>
-      </div>
-    </article>
-  </section>
 
-  <section class="grid cols-2">
     <article class="card">
       <header class="card-head"><h2>GPU 明细</h2><em id="gpu-count">—</em></header>
       <div class="tablewrap">
@@ -110,29 +200,35 @@
           <tbody></tbody>
         </table>
       </div>
-      <div class="tablewrap">
+      <div class="tablewrap short">
         <table class="tbl" id="tbl-procs">
           <thead><tr><th>PID</th><th>进程</th><th>角色</th><th>显存</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
     </article>
-    <article class="card">
-      <header class="card-head"><h2>最近请求</h2><em id="req-count">—</em></header>
-      <div class="tablewrap tall">
-        <table class="tbl" id="tbl-requests">
-          <thead><tr><th>时间</th><th>端点</th><th>模型</th><th>条数</th><th>tokens</th><th>耗时</th><th>状态</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </article>
   </section>
+
+  <article class="card">
+    <header class="card-head">
+      <h2>最近请求</h2>
+      <em id="req-count">—</em>
+      <button class="ghost sm" id="req-toggle">展开全部</button>
+    </header>
+    <div class="tablewrap tall" id="req-wrap">
+      <table class="tbl" id="tbl-requests">
+        <thead><tr><th>时间</th><th>端点</th><th>模型</th><th>条数</th><th>tokens</th><th>耗时</th><th>状态</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </article>
 
   <footer class="page-foot">
     <span id="foot-host">—</span>
     <span id="foot-totals">—</span>
     <a href="/healthz" target="_blank" rel="noopener">healthz</a>
     <a href="/v1/models" target="_blank" rel="noopener">models</a>
+    <a href="/models">模型管理 →</a>
   </footer>
 </main>
 

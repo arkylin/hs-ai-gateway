@@ -366,9 +366,21 @@ def create_app(settings: Settings) -> tuple[FastAPI, Runtime_]:
     def api_local() -> dict:
         return rt.monitor.local_payload()
 
+    def _monitor_payload(include_history: bool) -> dict:
+        payload = rt.monitor.snapshot(include_history=include_history)
+        if rt.supervisor is not None:
+            # The controller knows each worker's real state (starting / ready /
+            # failed); the proxy only sees whether it answers. Ship both so the
+            # page can say "starting" instead of a bare "offline".
+            payload["workers"] = [
+                {k: v for k, v in worker.items() if k != "log"}
+                for worker in rt.supervisor.snapshot()["workers"]
+            ]
+        return payload
+
     @app.get("/api/monitor")
     def api_monitor() -> dict:
-        return rt.monitor.snapshot()
+        return _monitor_payload(include_history=True)
 
     @app.get("/api/monitor/stream")
     async def api_monitor_stream(request: Request) -> StreamingResponse:
@@ -378,7 +390,7 @@ def create_app(settings: Settings) -> tuple[FastAPI, Runtime_]:
                     break
                 # one point per frame, not the whole HS_HISTORY_SIZE ring: the
                 # page keeps its own history and appends what arrives
-                payload = rt.monitor.snapshot(include_history=False)
+                payload = _monitor_payload(include_history=False)
                 yield "data: " + json.dumps(payload, default=str) + "\n\n"
                 await asyncio.sleep(max(0.25, settings.monitor_interval))
         return StreamingResponse(events(), media_type="text/event-stream",

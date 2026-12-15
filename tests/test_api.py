@@ -39,6 +39,35 @@ def test_monitor_endpoint_keeps_history(client):
     body = client.get("/api/monitor").json()
     assert body["history_cap"] == 180
     assert body["history"] and "latest" not in body
+    assert "workers" not in body               # this process owns no workers
+
+
+def test_monitor_frames_carry_worker_states(tmp_path, monkeypatch):
+    """The controller ships each worker's own state, not just 'answers or not'."""
+    from hsgateway.supervisor import Supervisor, Worker
+
+    monkeypatch.setenv("HS_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setenv("HS_MODE", "monitor")
+    monkeypatch.setenv("HS_SUPERVISOR", "0")
+    monkeypatch.setenv("HS_MONITOR", "0")
+    monkeypatch.setenv("HS_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("HS_API_KEY", "")
+    monkeypatch.chdir(tmp_path)
+    settings = load_settings("monitor", config=False)
+    asgi, runtime = build_asgi(settings)
+
+    supervisor = Supervisor(settings)
+    worker = Worker("embed", 18101, str(tmp_path / "models" / "x"), "x")
+    worker.state = "starting"
+    worker.log.append("loading weights")
+    supervisor.workers["embed"] = worker
+    runtime.supervisor = supervisor
+
+    with TestClient(asgi) as controller:
+        body = controller.get("/api/monitor").json()
+    assert [item["role"] for item in body["workers"]] == ["embed"]
+    assert body["workers"][0]["state"] == "starting"
+    assert "log" not in body["workers"][0]     # worker logs stay on /models
 
 
 def test_health_and_root(client):
