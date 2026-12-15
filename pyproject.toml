@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hs-ai-gateway"
-version = "1.2.1"
+version = "1.2.2"
 description = "OpenAI-compatible embedding + rerank gateway for one GPU: model downloads and resident-model switching from the browser, live monitor included"
 readme = "README.md"
 requires-python = ">=3.10"
